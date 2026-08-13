@@ -3,7 +3,10 @@
 # Self-contained Pi Web image: builds the production Next.js app against the
 # versions pinned in package-lock.json (bump the lockfile + rebuild to pick
 # up updates), and bundles the CLI tools the pi agent commonly shells out to
-# so a fresh container works offline for local file/git/search tool calls.
+# so a fresh container works offline for local file/git/search tool calls —
+# including the pi coding agent itself, Homebrew, npm, and uv/uvx/python/pip/
+# pipx, each installed via its own official install script/package so it
+# stays current with upstream rather than being pinned by this Dockerfile.
 #
 # Optional build-time skill bundling:
 #   docker build --build-arg PI_WEB_BUNDLED_SKILLS="skill-a,skill-b" -t pi-web .
@@ -68,6 +71,8 @@ FROM node:${NODE_VERSION}-bookworm-slim AS runner
 
 # Pre-bundled toolset available to the pi agent's shell/file tools and to
 # Pi Web's own git-backed features (diffs, worktrees) out of the box.
+# build-essential/procps/file/sudo are Homebrew's documented Linux
+# prerequisites; python3/pip/venv/pipx back the uv/uvx/python toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       ripgrep \
@@ -75,16 +80,44 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       less \
       jq \
+      python3 \
+      python3-pip \
+      python3-venv \
+      pipx \
+      build-essential \
+      procps \
+      file \
+      sudo \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --home-dir /home/pi --uid 1000 --shell /bin/bash pi
+# Homebrew's Linux prefix must be owned by the (non-root) user that installs
+# and runs it, and Homebrew refuses to run as root.
+RUN useradd --create-home --home-dir /home/pi --shell /bin/bash pi \
+  && mkdir -p /home/linuxbrew/.linuxbrew \
+  && chown -R pi:pi /home/linuxbrew/.linuxbrew
 
-WORKDIR /app
 ENV NODE_ENV=production \
     PI_WEB_HOSTNAME=0.0.0.0 \
     PI_WEB_NO_OPEN=1 \
     PI_CODING_AGENT_DIR=/data/agent \
-    PI_WEB_WORKSPACE=/workspace
+    PI_WEB_WORKSPACE=/workspace \
+    HOMEBREW_NO_ANALYTICS=1 \
+    HOMEBREW_NO_AUTO_UPDATE=1 \
+    HOMEBREW_NO_ENV_HINTS=1 \
+    HOMEBREW_NO_INSTALL_CLEANUP=1 \
+    PATH="/home/pi/.local/bin:/home/pi/.pi/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:${PATH}"
+
+# Official install scripts for pi (the coding agent), Homebrew, and uv/uvx.
+# Each is upstream's documented install method; run as the non-root `pi`
+# user so binaries land under its home and Homebrew's own root check passes.
+# npm/npx/pip/pipx/python3 come from the apt/node installs above.
+USER pi
+RUN curl -fsSL https://pi.dev/install.sh | sh
+RUN NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+USER root
+WORKDIR /app
 
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
@@ -96,7 +129,7 @@ COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
   && mkdir -p /data/agent /workspace \
-  && chown -R pi:pi /app /data /workspace /home/pi /opt/pi-defaults
+  && chown -R pi:pi /app /data /workspace /opt/pi-defaults
 
 USER pi
 

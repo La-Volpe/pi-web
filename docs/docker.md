@@ -1,9 +1,22 @@
 # Running Pi Web in Docker
 
 A self-contained image that builds Pi Web from this repository's pinned
-dependencies and bundles the CLI tools (`git`, `ripgrep`, `curl`, `jq`,
-`less`) the pi agent commonly reaches for when it runs shell/file tool
-calls, so a fresh container is usable without extra host setup.
+dependencies and bundles the toolset the pi agent commonly reaches for when
+it runs shell/file tool calls, so a fresh container is usable without extra
+host setup:
+
+- `git`, `ripgrep`, `curl`, `jq`, `less`, `ca-certificates`
+- the **pi coding agent CLI** itself (`pi`), via the official
+  `https://pi.dev/install.sh` installer
+- **Homebrew** (`brew`), via the official Homebrew/install script
+- **npm**/`npx` (ships with the Node.js base image)
+- **Python toolchain**: `python3`, `pip`, `pipx`, and **uv**/`uvx` via the
+  official Astral installer
+
+Each of these is installed with its own official script/package manager at
+image build time rather than vendored, so rebuilding the image (see
+[Keeping Packages and Tools Updated](#keeping-packages-and-tools-updated))
+picks up whatever that installer currently resolves to.
 
 ## Quick Start
 
@@ -78,6 +91,30 @@ any time after the container is running through Pi Web's own **Plugins**
 panel — that always talks to the live npm registry, so it keeps working the
 same way it does outside Docker.
 
+## Pre-installed CLI Toolchain
+
+`pi`, `brew`, and `uv`/`uvx` are installed via their official scripts while
+building the `runner` stage, running as the non-root `pi` user (Homebrew
+refuses to run as root). Their binaries are put on `PATH` via:
+
+```
+/home/pi/.local/bin:/home/pi/.pi/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin
+```
+
+`/home/pi/.local/bin` and `/home/pi/.pi/bin` cover the common install
+locations for `pi` and `uv`/`uvx`; if a future version of either installer
+places its binary elsewhere, add that path to the `PATH` `ENV` in the
+`runner` stage of the `Dockerfile`. Verify after building:
+
+```bash
+docker run --rm pi-web sh -c 'pi --version; brew --version; uv --version; python3 --version; npm --version'
+```
+
+Homebrew's Linux prefix (`/home/linuxbrew/.linuxbrew`) and its
+`build-essential`/`procps`/`file` prerequisites add real weight to the
+image — expect a noticeably larger build than a plain Next.js image in
+exchange for `brew install`ing arbitrary packages inside the container.
+
 ## Keeping Packages and Tools Updated
 
 This image intentionally does not vendor frozen copies of the pi SDK,
@@ -95,6 +132,11 @@ docker build --pull --no-cache -t pi-web .
 - Skills/plugins installed at runtime through the UI or
   `PI_WEB_BOOTSTRAP_SKILLS` always resolve against the live registry, so
   they aren't pinned by the image at all.
+- `pi`, Homebrew, and `uv` are installed from their official install
+  scripts, which resolve the latest release at build time — a plain
+  `docker build` (Docker's layer cache lets an unrelated app-code change
+  skip re-running them) or `--no-cache` rebuild picks up new versions the
+  same way running the installer again on a host machine would.
 
 ## Notes
 

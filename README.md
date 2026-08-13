@@ -120,8 +120,9 @@ Pi agent extensions.
 
 ## Docker
 
-A self-contained image with pre-bundled agent tooling (`git`, `ripgrep`, and
-friends) and optional pre-bundled skills is available:
+A self-contained image with pre-bundled agent tooling — `git`, `ripgrep`,
+the `pi` CLI itself, Homebrew, npm, and uv/uvx/python/pip/pipx — plus
+optional pre-bundled skills is available:
 
 ```bash
 docker build -t pi-web .
