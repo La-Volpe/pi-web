@@ -54,7 +54,12 @@ fi
 if [ -n "${PI_WEB_BOOTSTRAP_SKILLS:-}" ] && [ ! -f "$AGENT_DIR/.bootstrap-skills-done" ]; then
   IFS=',' read -ra PKGS <<< "${PI_WEB_BOOTSTRAP_SKILLS}"
   for pkg in "${PKGS[@]}"; do
-    pkg="$(echo -n "$pkg" | xargs)"
+    # Trim via pure parameter expansion, not `xargs` — under `set -e`, xargs
+    # exiting non-zero (e.g. an unmatched quote character in a package name)
+    # would abort this whole script, taking down pi-web's startup over one
+    # malformed list entry. Parameter expansion can't fail.
+    pkg="${pkg#"${pkg%%[![:space:]]*}"}"
+    pkg="${pkg%"${pkg##*[![:space:]]}"}"
     [ -z "$pkg" ] && continue
     echo "[entrypoint] installing bootstrap skill: $pkg"
     if ! npx --yes skills add "$pkg" -y --agent pi -g; then

@@ -48,7 +48,11 @@ RUN npm ci --omit=dev --no-audit --no-fund
 # skills-seed: optionally pre-install a curated set of skill packages into
 # the image's default agent directory. No-op (and always succeeds) when
 # PI_WEB_BUNDLED_SKILLS is left empty, so the default build never depends on
-# specific package names or extra network calls.
+# specific package names or extra network calls. A bad/unpublished package
+# name fails the build loudly (`|| exit 1` on both the install and the loop's
+# pipeline) rather than silently producing an image missing that skill —
+# RUN's default /bin/sh doesn't have `set -e`, so without this a failure
+# partway through the list would otherwise be swallowed entirely.
 # ---------------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS skills-seed
 ARG PI_WEB_BUNDLED_SKILLS=""
@@ -56,12 +60,12 @@ ENV PI_CODING_AGENT_DIR=/opt/pi-defaults/agent
 RUN mkdir -p "$PI_CODING_AGENT_DIR" \
   && if [ -n "$PI_WEB_BUNDLED_SKILLS" ]; then \
        echo "$PI_WEB_BUNDLED_SKILLS" | tr ',' '\n' | while IFS= read -r pkg; do \
-         pkg="$(echo "$pkg" | xargs)"; \
-         if [ -n "$pkg" ]; then \
-           echo "Bundling skill: $pkg"; \
-           npx --yes skills add "$pkg" -y --agent pi -g; \
-         fi; \
-       done; \
+         pkg="${pkg#"${pkg%%[![:space:]]*}"}"; \
+         pkg="${pkg%"${pkg##*[![:space:]]}"}"; \
+         [ -z "$pkg" ] && continue; \
+         echo "Bundling skill: $pkg"; \
+         npx --yes skills add "$pkg" -y --agent pi -g || exit 1; \
+       done || exit 1; \
      fi
 
 # ---------------------------------------------------------------------------

@@ -103,7 +103,10 @@ fresh volume; neither is required for the image to build or run:
   Skills panel uses) into the image's default agent directory at build
   time. The entrypoint copies that seed into `/data/agent` the first time it
   is empty, so every container started from the image already has them —
-  without needing network access at container start.
+  without needing network access at container start. A misspelled or
+  unpublished package name fails the `docker build` outright (rather than
+  silently producing an image missing that skill), so a successful build
+  means every listed package installed.
 - **First-run (runtime)**: set `PI_WEB_BOOTSTRAP_SKILLS` on `docker run`/Compose
   to install packages into `/data/agent` the first time it's empty, instead
   of (or in addition to) build-time bundling. Requires the container to
