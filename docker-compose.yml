@@ -1,0 +1,24 @@
+services:
+  pi-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # args:
+      #   PI_WEB_BUNDLED_SKILLS: "skill-a,skill-b"
+    image: pi-web:local
+    ports:
+      - "30141:30141"
+    environment:
+      PI_WEB_HOSTNAME: "0.0.0.0"
+      # Required before exposing this beyond localhost; see docs/docker.md.
+      # PI_WEB_PASSWORD: "change-me-to-a-long-random-password"
+      # PI_WEB_BOOTSTRAP_SKILLS: "skill-a,skill-b"
+    volumes:
+      # Persists sessions, auth/model config, and installed plugins/skills.
+      - pi-agent-data:/data/agent
+      # Project(s) Pi Web should be able to browse and run the agent against.
+      - ./workspace:/workspace
+    restart: unless-stopped
+
+volumes:
+  pi-agent-data:

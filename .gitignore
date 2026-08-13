@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# docker compose default bind mount (docs/docker.md)
+/workspace
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

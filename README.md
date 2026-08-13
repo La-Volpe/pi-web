@@ -118,6 +118,19 @@ list. If no listener cancels the extension event, Pi Web preserves the
 browser's native context menu. This hook is browser-side and independent of
 Pi agent extensions.
 
+## Docker
+
+A self-contained image with pre-bundled agent tooling (`git`, `ripgrep`, and
+friends) and optional pre-bundled skills is available:
+
+```bash
+docker build -t pi-web .
+docker run --rm -p 30141:30141 -v pi-agent-data:/data/agent -v "$PWD:/workspace" pi-web
+```
+
+See [Running Pi Web in Docker](./docs/docker.md) for volumes, environment
+variables, and how to bundle skill packages at build or first run.
+
 ## Development
 
 ```bash
@@ -147,6 +160,7 @@ lib/             Session, agent, model, file, Git, and security logic
 public/          Static assets and PWA files
 bin/             npm CLI entrypoint and launch option parsing
 docs/            Focused user and contributor guides
+docker/          Docker entrypoint and container support files
 ```
 
 See [AGENTS.md](./AGENTS.md) for the architecture notes and detailed file map.
