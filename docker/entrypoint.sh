@@ -23,9 +23,18 @@ if [ "$(id -u)" = "0" ]; then
   # user already has checked out under ./.workspace/projects on the host.
   chown "$APP_USER:$APP_USER" "$AGENT_DIR" "$WORKSPACE_DIR"
   export HOME="/home/$APP_USER"
+  # setpriv, not su/runuser: su-family tools go through a login/PAM-ish path
+  # that, depending on distro and flags, can silently reset PATH and other
+  # env vars on the way through — which would strand PI_CODING_AGENT_DIR,
+  # the pi/brew/uv PATH entries, PI_WEB_HOSTNAME, etc. right before the app
+  # starts. setpriv only ever changes uid/gid/groups and never touches the
+  # environment, so every Dockerfile ENV survives this step unmodified.
+  APP_UID="$(id -u "$APP_USER")"
+  APP_GID="$(id -g "$APP_USER")"
   # Absolute path, not "$0" — Docker's exec-form ENTRYPOINT passes argv[0]
   # as a bare name that isn't guaranteed to resolve via PATH here.
-  exec runuser -u "$APP_USER" -- /usr/local/bin/docker-entrypoint.sh "$@"
+  exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups -- \
+    /usr/local/bin/docker-entrypoint.sh "$@"
 fi
 
 SEED_DIR="/opt/pi-defaults/agent"
