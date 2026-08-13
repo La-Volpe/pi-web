@@ -88,11 +88,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       procps \
       file \
       sudo \
+      util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # Homebrew's Linux prefix must be owned by the (non-root) user that installs
-# and runs it, and Homebrew refuses to run as root.
-RUN useradd --create-home --home-dir /home/pi --shell /bin/bash pi \
+# and runs it, and Homebrew refuses to run as root. A fixed, uncommon UID
+# avoids colliding with the "node" user some Node base images ship at 1000,
+# and keeps agent-volume file ownership stable across image rebuilds.
+RUN useradd --create-home --home-dir /home/pi --shell /bin/bash --uid 10001 pi \
   && mkdir -p /home/linuxbrew/.linuxbrew \
   && chown -R pi:pi /home/linuxbrew/.linuxbrew
 
@@ -131,8 +134,12 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
   && mkdir -p /data/agent /workspace \
   && chown -R pi:pi /app /data /workspace /opt/pi-defaults
 
-USER pi
-
+# Stay root here on purpose: /data/agent and /workspace are usually bind
+# mounts from the host (see docker-compose.yml's ./.workspace/* mounts) and
+# keep whatever UID owns them there, which won't generally match the `pi`
+# user's UID inside the container. The entrypoint chowns those two paths as
+# root, then drops to `pi` via `runuser` before running anything else —
+# untrusted code (skill/plugin installs, the app itself) never runs as root.
 VOLUME ["/data/agent", "/workspace"]
 EXPOSE 30141
 

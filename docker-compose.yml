@@ -14,11 +14,10 @@ services:
       # PI_WEB_PASSWORD: "change-me-to-a-long-random-password"
       # PI_WEB_BOOTSTRAP_SKILLS: "skill-a,skill-b"
     volumes:
-      # Persists sessions, auth/model config, and installed plugins/skills.
-      - pi-agent-data:/data/agent
+      # Both persistent volumes live under ./.workspace so cloning this repo
+      # and running `docker compose up` is enough to get a working,
+      # self-contained checkout — nothing outside the repo tree to manage.
+      - ./.workspace/agent:/data/agent
       # Project(s) Pi Web should be able to browse and run the agent against.
-      - ./workspace:/workspace
+      - ./.workspace/projects:/workspace
     restart: unless-stopped
-
-volumes:
-  pi-agent-data:

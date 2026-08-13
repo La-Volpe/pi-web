@@ -20,38 +20,52 @@ picks up whatever that installer currently resolves to.
 
 ## Quick Start
 
+Clone this repo and run Compose — both persistent directories live inside
+the checkout, so there's nothing else to set up:
+
 ```bash
-docker build -t pi-web .
-docker run --rm -p 30141:30141 \
-  -v pi-agent-data:/data/agent \
-  -v "$PWD:/workspace" \
-  pi-web
+git clone https://github.com/La-Volpe/pi-web.git
+cd pi-web
+docker compose up --build
 ```
 
 Open [http://127.0.0.1:30141](http://127.0.0.1:30141). Use `PI_WEB_PASSWORD`
 (see below) whenever the container is reachable from outside your machine.
 
-Or with Compose:
+Equivalent plain `docker run`, if you'd rather not use Compose:
 
 ```bash
-docker compose up --build
+docker build -t pi-web .
+docker run --rm -p 30141:30141 \
+  -v "$PWD/.workspace/agent:/data/agent" \
+  -v "$PWD/.workspace/projects:/workspace" \
+  pi-web
 ```
-
-`docker-compose.yml` mounts a named volume for persistent agent data and
-`./workspace` on the host as the container's `/workspace`; put the
-project(s) you want Pi Web to browse there, or edit the bind mount to point
-elsewhere.
 
 ## Volumes
 
-| Path | Purpose |
-| --- | --- |
-| `/data/agent` | Pi's agent directory (`PI_CODING_AGENT_DIR`): sessions, auth/model config, and installed plugins/skills. Mount a named volume or bind mount so this survives container restarts and upgrades. |
-| `/workspace` | Project files Pi Web should be able to browse and run the agent against. Mount your repositories (or a parent directory containing several) here. |
+Both persistent paths are bind mounts under a single `.workspace/` directory
+at the repo root, so `git clone` + `docker compose up` is enough — nothing
+to create outside the checkout, and nothing Docker-managed to hunt down
+later:
+
+| Host path | Container path | Purpose |
+| --- | --- | --- |
+| `./.workspace/agent` | `/data/agent` | Pi's agent directory (`PI_CODING_AGENT_DIR`): sessions, auth/model config, and installed plugins/skills. |
+| `./.workspace/projects` | `/workspace` | Project files Pi Web should be able to browse and run the agent against. Put (or symlink) the repositories you want to work on inside here. |
+
+`.workspace/agent` and `.workspace/projects` are tracked as empty
+directories (via `.gitkeep`) so they exist right after cloning; their
+contents are gitignored. The container starts as root just long enough to
+`chown` these two mounts to its app user — host bind mounts otherwise keep
+whatever UID created them, which won't generally match the container's user
+— then drops to the unprivileged `pi` user via `runuser` before running
+anything else, including the app itself. See `docker/entrypoint.sh`.
 
 Pi Web's file browser only exposes session cwds, their resolved project
-roots, and `~/pi-cwd-*` — mount the directories you actually want to work
-in under `/workspace` (or another path) rather than the whole filesystem.
+roots, and `~/pi-cwd-*` — put the projects you want to work on inside
+`.workspace/projects` (or a parent directory containing several) rather than
+mounting the whole filesystem.
 
 ## Environment Variables
 
@@ -140,10 +154,12 @@ docker build --pull --no-cache -t pi-web .
 
 ## Notes
 
-- The image runs as a non-root `pi` user; `/data/agent` and `/workspace`
-  are `chown`-ed to that user at build time, but a bind-mounted host
-  directory keeps its host ownership — adjust host-side permissions if the
-  container reports permission errors writing to `/workspace`.
+- The app runs as a non-root `pi` user. The container itself starts as root
+  only to `chown ./.workspace/agent` and `./.workspace/projects` (as seen
+  inside the container) to that user, then immediately drops privileges —
+  see [Volumes](#volumes). If you point `PI_CODING_AGENT_DIR` or
+  `PI_WEB_WORKSPACE` at a different bind mount, the same auto-chown applies
+  to whatever paths those env vars resolve to.
 - The container's `HEALTHCHECK` polls `http://127.0.0.1:$PORT/` and expects
   the server to be listening; give the first boot a little time via
   `--start-period` if you're building on slow storage.

@@ -122,11 +122,13 @@ Pi agent extensions.
 
 A self-contained image with pre-bundled agent tooling — `git`, `ripgrep`,
 the `pi` CLI itself, Homebrew, npm, and uv/uvx/python/pip/pipx — plus
-optional pre-bundled skills is available:
+optional pre-bundled skills is available. Both persistent directories live
+inside the repo checkout, so cloning and running Compose is enough:
 
 ```bash
-docker build -t pi-web .
-docker run --rm -p 30141:30141 -v pi-agent-data:/data/agent -v "$PWD:/workspace" pi-web
+git clone https://github.com/La-Volpe/pi-web.git
+cd pi-web
+docker compose up --build
 ```
 
 See [Running Pi Web in Docker](./docs/docker.md) for volumes, environment

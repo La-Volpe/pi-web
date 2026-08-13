@@ -1,14 +1,34 @@
 #!/usr/bin/env bash
-# Container entrypoint: prepares the persistent agent/workspace directories,
-# seeds them from the image's bundled defaults on first run, optionally
-# bootstraps extra skill packages, then execs the real command (pi-web).
+# Container entrypoint: fixes ownership of bind-mounted volumes (as root),
+# drops to the unprivileged app user, seeds the agent dir from the image's
+# bundled defaults on first run, optionally bootstraps extra skill packages,
+# then execs the real command (pi-web).
 set -euo pipefail
 
 AGENT_DIR="${PI_CODING_AGENT_DIR:-/data/agent}"
 WORKSPACE_DIR="${PI_WEB_WORKSPACE:-/workspace}"
-SEED_DIR="/opt/pi-defaults/agent"
+APP_USER="pi"
 
 mkdir -p "$AGENT_DIR" "$WORKSPACE_DIR"
+
+# Bind-mounted host directories (e.g. ./.workspace/agent, ./.workspace/projects)
+# keep whatever ownership they have on the host, which rarely matches the
+# container's app user UID. Fix that up once as root, then re-exec this same
+# script as the unprivileged user for everything else — package installs
+# (skills bootstrap, and anything the running app shells out to) should
+# never run as root.
+if [ "$(id -u)" = "0" ]; then
+  # Non-recursive on purpose: this only needs to let the app user create
+  # entries in these two directories, not rewrite ownership of whatever the
+  # user already has checked out under ./.workspace/projects on the host.
+  chown "$APP_USER:$APP_USER" "$AGENT_DIR" "$WORKSPACE_DIR"
+  export HOME="/home/$APP_USER"
+  # Absolute path, not "$0" — Docker's exec-form ENTRYPOINT passes argv[0]
+  # as a bare name that isn't guaranteed to resolve via PATH here.
+  exec runuser -u "$APP_USER" -- /usr/local/bin/docker-entrypoint.sh "$@"
+fi
+
+SEED_DIR="/opt/pi-defaults/agent"
 
 # Volumes mount empty on first run. Copy the image's bundled agent defaults
 # (settings + any skills baked in at build time via PI_WEB_BUNDLED_SKILLS)
