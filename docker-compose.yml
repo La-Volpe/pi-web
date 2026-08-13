@@ -6,6 +6,12 @@ services:
       # args:
       #   PI_WEB_BUNDLED_SKILLS: "skill-a,skill-b"
     image: pi-web:local
+    # bin/pi-web.js spawns `next start` as a child and never registers a
+    # SIGTERM handler; as this container's PID 1 that means `docker stop`
+    # would silently do nothing until the grace period expires and Docker
+    # force-kills it. `init: true` runs Docker's built-in tini as the real
+    # PID 1, which forwards signals correctly and reaps orphaned children.
+    init: true
     ports:
       - "30141:30141"
     environment:

@@ -22,7 +22,7 @@ ARG NODE_VERSION=22.19.0
 FROM node:${NODE_VERSION}-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 
 # ---------------------------------------------------------------------------
 # builder: production Next.js build
@@ -42,7 +42,7 @@ RUN npm run build \
 FROM node:${NODE_VERSION}-bookworm-slim AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund
 
 # ---------------------------------------------------------------------------
 # skills-seed: optionally pre-install a curated set of skill packages into
@@ -71,8 +71,12 @@ FROM node:${NODE_VERSION}-bookworm-slim AS runner
 
 # Pre-bundled toolset available to the pi agent's shell/file tools and to
 # Pi Web's own git-backed features (diffs, worktrees) out of the box.
-# build-essential/procps/file/sudo are Homebrew's documented Linux
-# prerequisites; python3/pip/venv/pipx back the uv/uvx/python toolchain.
+# build-essential/procps/file are Homebrew's documented Linux prerequisites
+# (its installer otherwise tells the user to `apt-get install build-essential`
+# and aborts). sudo is included so Homebrew's non-interactive `sudo -n` probe
+# fails fast instead of erroring on a missing command — NONINTERACTIVE=1
+# below makes that probe never block on a password prompt either way.
+# python3/pip/venv/pipx back the uv/uvx/python toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       ripgrep \
@@ -108,14 +112,24 @@ ENV NODE_ENV=production \
     HOMEBREW_NO_AUTO_UPDATE=1 \
     HOMEBREW_NO_ENV_HINTS=1 \
     HOMEBREW_NO_INSTALL_CLEANUP=1 \
-    PATH="/home/pi/.local/bin:/home/pi/.pi/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:${PATH}"
+    PATH="/home/pi/.local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:${PATH}"
 
-# Official install scripts for pi (the coding agent), Homebrew, and uv/uvx.
-# Each is upstream's documented install method; run as the non-root `pi`
-# user so binaries land under its home and Homebrew's own root check passes.
-# npm/npx/pip/pipx/python3 come from the apt/node installs above.
-USER pi
+# pi's official installer installs it via `npm install -g` under the hood
+# (per its own SDK docs: "the curl installer uses npm globally"). Run it as
+# root so it lands in this image's npm global prefix (/usr/local, already on
+# PATH) — the Node base image's global prefix isn't writable by non-root
+# users, same reason a plain `npm install -g` would fail as `pi`. The
+# installed CLI itself stays fully usable by the non-root `pi` user at
+# runtime, same as any apt-installed system binary.
 RUN curl -fsSL https://pi.dev/install.sh | sh
+
+# Homebrew and uv, unlike pi, must be installed as the actual non-root user
+# that will use them at runtime: Homebrew's Linux prefix has to be owned by
+# whoever runs `brew install` later (the app's `pi` user, not root — a
+# root-owned prefix would make brew unusable once the container drops
+# privileges), and uv's official installer writes into the invoking user's
+# own home directory ($HOME/.local/bin), not a shared system location.
+USER pi
 RUN NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
@@ -138,13 +152,18 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
 # mounts from the host (see docker-compose.yml's ./.workspace/* mounts) and
 # keep whatever UID owns them there, which won't generally match the `pi`
 # user's UID inside the container. The entrypoint chowns those two paths as
-# root, then drops to `pi` via `runuser` before running anything else —
+# root, then drops to `pi` via `setpriv` before running anything else —
 # untrusted code (skill/plugin installs, the app itself) never runs as root.
 VOLUME ["/data/agent", "/workspace"]
 EXPOSE 30141
 
+# /manifest.webmanifest, not "/": proxy.ts's auth middleware only matches
+# "/" and "/api/:path*" (PWA manifest/service-worker requests must stay
+# unauthenticated by design), so it's reachable without credentials even
+# when PI_WEB_PASSWORD is set — unlike "/", which would make this
+# healthcheck report unhealthy the moment Basic Auth is enabled.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT:-30141}/" || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-30141}/manifest.webmanifest" || exit 1
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "bin/pi-web.js"]

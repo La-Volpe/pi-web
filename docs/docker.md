@@ -36,11 +36,21 @@ Equivalent plain `docker run`, if you'd rather not use Compose:
 
 ```bash
 docker build -t pi-web .
-docker run --rm -p 30141:30141 \
+docker run --rm --init -p 30141:30141 \
   -v "$PWD/.workspace/agent:/data/agent" \
   -v "$PWD/.workspace/projects:/workspace" \
   pi-web
 ```
+
+`--init` (Compose: `init: true`, already set in `docker-compose.yml`) matters
+here specifically: `bin/pi-web.js` spawns `next start` as a child process and
+never registers a `SIGTERM` handler. As this container's PID 1 — which it
+becomes purely as a side effect of how the entrypoint `exec`s into it, not
+by any special container config — an unhandled `SIGTERM` is silently ignored
+by the kernel's PID-1 default, so `docker stop` would otherwise hang for the
+full grace period before Docker force-kills it. `--init` runs Docker's
+built-in `tini` as the actual PID 1 instead, which forwards signals
+correctly.
 
 ## Volumes
 
@@ -59,7 +69,7 @@ directories (via `.gitkeep`) so they exist right after cloning; their
 contents are gitignored. The container starts as root just long enough to
 `chown` these two mounts to its app user — host bind mounts otherwise keep
 whatever UID created them, which won't generally match the container's user
-— then drops to the unprivileged `pi` user via `runuser` before running
+— then drops to the unprivileged `pi` user via `setpriv` before running
 anything else, including the app itself. See `docker/entrypoint.sh`.
 
 Pi Web's file browser only exposes session cwds, their resolved project
@@ -108,17 +118,34 @@ same way it does outside Docker.
 ## Pre-installed CLI Toolchain
 
 `pi`, `brew`, and `uv`/`uvx` are installed via their official scripts while
-building the `runner` stage, running as the non-root `pi` user (Homebrew
-refuses to run as root). Their binaries are put on `PATH` via:
+building the `runner` stage, but not all as the same user — each runs as
+whichever user actually needs to own the result:
+
+- **`pi`** installs as **root**. Its official installer runs
+  `npm install -g` under the hood (per its own docs — the curl installer
+  and `npm install -g` are removed the same way), and the Node base image's
+  global npm prefix (`/usr/local`) isn't writable by a non-root user. This
+  lands `pi` at `/usr/local/bin/pi`, already on `PATH`, and it's fully
+  usable by the non-root `pi` user at runtime — same as any apt-installed
+  system binary.
+- **`brew`** and **`uv`/`uvx`** install as the non-root **`pi`** user.
+  Homebrew's Linux prefix has to be owned by whoever runs `brew install`
+  later — the app's `pi` user, not root, since a root-owned prefix would be
+  unusable once the container drops privileges — and Homebrew's installer
+  refuses to run as root outside a few auto-detected CI/container cases
+  anyway. uv's installer writes into the invoking user's own
+  `$HOME/.local/bin`, so it needs to run as `pi` to land in `pi`'s home.
+
+Their binaries are put on `PATH` via:
 
 ```
-/home/pi/.local/bin:/home/pi/.pi/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin
+/home/pi/.local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin
 ```
 
-`/home/pi/.local/bin` and `/home/pi/.pi/bin` cover the common install
-locations for `pi` and `uv`/`uvx`; if a future version of either installer
-places its binary elsewhere, add that path to the `PATH` `ENV` in the
-`runner` stage of the `Dockerfile`. Verify after building:
+(`/usr/local/bin`, where `pi` lands, is already on the base image's `PATH`.)
+If a future installer version changes its install location, add the new
+path to the `PATH` `ENV` in the `runner` stage of the `Dockerfile`. Verify
+after building:
 
 ```bash
 docker run --rm pi-web sh -c 'pi --version; brew --version; uv --version; python3 --version; npm --version'

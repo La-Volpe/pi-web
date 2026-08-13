@@ -23,3 +23,21 @@ docker-compose*.yml
 
 .workspace
 
+# Not read by the build (verified: no app/lib code references these) —
+# excluding them keeps the build context smaller and stops doc-only edits
+# from invalidating the builder stage's `COPY . .` -> `npm run build` cache.
+docs/
+README*.md
+AGENTS.md
+LICENSE
+CHANGELOG*.md
+
+# Colocated *.test.mjs files aren't needed by `next build`; excluding them
+# stops test-only edits from invalidating the same build layer.
+**/*.test.mjs
+
+.vscode
+.idea
+.editorconfig
+*.log
+
