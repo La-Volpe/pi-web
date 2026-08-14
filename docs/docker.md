@@ -37,7 +37,7 @@ Equivalent plain `docker run`, if you'd rather not use Compose:
 ```bash
 docker build -t pi-web .
 docker run --rm --init -p 30141:30141 \
-  -v "$PWD/.workspace/agent:/data/agent" \
+  -v "$PWD/.workspace/home:/home/pi" \
   -v "$PWD/.workspace/projects:/workspace" \
   pi-web
 ```
@@ -61,16 +61,22 @@ later:
 
 | Host path | Container path | Purpose |
 | --- | --- | --- |
-| `./.workspace/agent` | `/data/agent` | Pi's agent directory (`PI_CODING_AGENT_DIR`): sessions, auth/model config, and installed plugins/skills. |
+| `./.workspace/home` | `/home/pi` | Pi's **entire home directory** — dotfiles (`.bashrc`, `.profile`), Homebrew/uv state, npm cache, and `~/.pi/agent` (sessions, auth/model config, and installed plugins/skills, via `PI_CODING_AGENT_DIR`'s default). Bind-mounting the whole home dir, not just the agent subdir, means anything the agent installs or configures at runtime — including skills, which are written by a helper CLI that always targets `~/.pi/agent/skills` regardless of `PI_CODING_AGENT_DIR` — survives container recreation, not just a restart. |
 | `./.workspace/projects` | `/workspace` | Project files Pi Web should be able to browse and run the agent against. Put (or symlink) the repositories you want to work on inside here. |
 
-`.workspace/agent` and `.workspace/projects` are tracked as empty
+`.workspace/home` and `.workspace/projects` are tracked as empty
 directories (via `.gitkeep`) so they exist right after cloning; their
 contents are gitignored. The container starts as root just long enough to
 `chown` these two mounts to its app user — host bind mounts otherwise keep
 whatever UID created them, which won't generally match the container's user
 — then drops to the unprivileged `pi` user via `setpriv` before running
 anything else, including the app itself. See `docker/entrypoint.sh`.
+
+Homebrew's actual Linux prefix (`/home/linuxbrew/.linuxbrew`, where
+`brew install`ed packages themselves live) is *not* under `/home/pi` and so
+is **not** persisted by this mount — packages installed via `brew install`
+at runtime are lost on container recreation, same as before. Only Homebrew's
+own state under `~/.cache/Homebrew` persists.
 
 Pi Web's file browser only exposes session cwds, their resolved project
 roots, and `~/pi-cwd-*` — put the projects you want to work on inside
@@ -85,9 +91,9 @@ mounting the whole filesystem.
 | `PI_WEB_HOSTNAME` | Bind hostname | `0.0.0.0` (container-wide default; still loopback-only from the host unless you publish the port) |
 | `PI_WEB_PASSWORD` | Enables HTTP Basic Auth (username `pi`). **Set this** whenever the container's port is published beyond `127.0.0.1` on the host. | unset |
 | `PI_WEB_ALLOWED_HOSTS` | Extra proxy/custom hostnames allowed to reach the server | unset |
-| `PI_CODING_AGENT_DIR` | Agent data directory | `/data/agent` |
+| `PI_CODING_AGENT_DIR` | Agent data directory. Leave unset unless you need it elsewhere — the default (`~/.pi/agent`) is what keeps it inside the `/home/pi` bind mount; see the Volumes section above. | unset (resolves to `/home/pi/.pi/agent`) |
 | `PI_WEB_WORKSPACE` | Documented default project mount point (informational; the entrypoint just ensures it exists) | `/workspace` |
-| `PI_WEB_BOOTSTRAP_SKILLS` | Comma-separated skill packages to install into `/data/agent` the first time a container starts against an empty volume (needs outbound network at startup) | unset |
+| `PI_WEB_BOOTSTRAP_SKILLS` | Comma-separated skill packages to install the first time a container starts against an empty `/home/pi` volume (needs outbound network at startup) | unset |
 
 Basic Auth does not encrypt traffic — put a TLS-terminating reverse proxy or
 VPN in front of the container before exposing it beyond a trusted LAN, same
@@ -101,17 +107,17 @@ fresh volume; neither is required for the image to build or run:
 - **Build-time**: `docker build --build-arg PI_WEB_BUNDLED_SKILLS="skill-a,skill-b" -t pi-web .`
   installs those packages (via the same public `skills` CLI Pi Web's own
   Skills panel uses) into the image's default agent directory at build
-  time. The entrypoint copies that seed into `/data/agent` the first time it
+  time. The entrypoint copies that seed into `/home/pi` the first time it
   is empty, so every container started from the image already has them —
   without needing network access at container start. A misspelled or
   unpublished package name fails the `docker build` outright (rather than
   silently producing an image missing that skill), so a successful build
   means every listed package installed.
 - **First-run (runtime)**: set `PI_WEB_BOOTSTRAP_SKILLS` on `docker run`/Compose
-  to install packages into `/data/agent` the first time it's empty, instead
+  to install packages the first time `/home/pi` is empty, instead
   of (or in addition to) build-time bundling. Requires the container to
   reach the registry at startup; runs once per volume (tracked by a marker
-  file) and is safe to leave set across restarts.
+  file under `~/.pi/agent`) and is safe to leave set across restarts.
 
 Additional plugin packages (extensions, prompts, themes) can be installed
 any time after the container is running through Pi Web's own **Plugins**
@@ -185,11 +191,13 @@ docker build --pull --no-cache -t pi-web .
 ## Notes
 
 - The app runs as a non-root `pi` user. The container itself starts as root
-  only to `chown ./.workspace/agent` and `./.workspace/projects` (as seen
+  only to `chown ./.workspace/home` and `./.workspace/projects` (as seen
   inside the container) to that user, then immediately drops privileges —
-  see [Volumes](#volumes). If you point `PI_CODING_AGENT_DIR` or
-  `PI_WEB_WORKSPACE` at a different bind mount, the same auto-chown applies
-  to whatever paths those env vars resolve to.
-- The container's `HEALTHCHECK` polls `http://127.0.0.1:$PORT/` and expects
-  the server to be listening; give the first boot a little time via
+  see [Volumes](#volumes). If you point `PI_WEB_WORKSPACE` at a different
+  bind mount, the same auto-chown applies to wherever it resolves to.
+- The container's `HEALTHCHECK` polls `/manifest.webmanifest`, not `/` —
+  see the comment above `HEALTHCHECK` in the Dockerfile for why (`/` is
+  Basic-Auth-protected once `PI_WEB_PASSWORD` is set, which would otherwise
+  make the container report itself unhealthy the moment an operator follows
+  this doc's own advice to set one). Give the first boot a little time via
   `--start-period` if you're building on slow storage.

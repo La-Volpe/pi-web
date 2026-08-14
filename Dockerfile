@@ -12,7 +12,7 @@
 #   docker build --build-arg PI_WEB_BUNDLED_SKILLS="skill-a,skill-b" -t pi-web .
 # installs those skill packages (via the public `skills` CLI) into the
 # image's default agent directory; entrypoint.sh seeds them into the
-# persistent /data/agent volume on first container start.
+# persistent /home/pi volume on first container start.
 
 ARG NODE_VERSION=22.19.0
 
@@ -53,11 +53,18 @@ RUN npm ci --omit=dev --no-audit --no-fund
 # pipeline) rather than silently producing an image missing that skill —
 # RUN's default /bin/sh doesn't have `set -e`, so without this a failure
 # partway through the list would otherwise be swallowed entirely.
+#
+# HOME (not PI_CODING_AGENT_DIR) is pointed at the seed root here so the
+# `skills` CLI's own default path resolution (~/.pi/agent/skills, which it
+# uses unconditionally — it doesn't read PI_CODING_AGENT_DIR at all) lands
+# bundled skills in exactly the spot the runner stage later snapshots into
+# /opt/pi-home-defaults/.pi/agent, alongside the rest of pi's home dir.
 # ---------------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS skills-seed
 ARG PI_WEB_BUNDLED_SKILLS=""
-ENV PI_CODING_AGENT_DIR=/opt/pi-defaults/agent
-RUN mkdir -p "$PI_CODING_AGENT_DIR" \
+ENV HOME=/opt/pi-home-defaults
+RUN PI_CODING_AGENT_DIR="$HOME/.pi/agent" \
+  && mkdir -p "$PI_CODING_AGENT_DIR" \
   && if [ -n "$PI_WEB_BUNDLED_SKILLS" ]; then \
        echo "$PI_WEB_BUNDLED_SKILLS" | tr ',' '\n' | while IFS= read -r pkg; do \
          pkg="${pkg#"${pkg%%[![:space:]]*}"}"; \
@@ -110,7 +117,6 @@ RUN useradd --create-home --home-dir /home/pi --shell /bin/bash --uid 10001 pi \
 ENV NODE_ENV=production \
     PI_WEB_HOSTNAME=0.0.0.0 \
     PI_WEB_NO_OPEN=1 \
-    PI_CODING_AGENT_DIR=/data/agent \
     PI_WEB_WORKSPACE=/workspace \
     HOMEBREW_NO_ANALYTICS=1 \
     HOMEBREW_NO_AUTO_UPDATE=1 \
@@ -118,6 +124,14 @@ ENV NODE_ENV=production \
     HOMEBREW_NO_INSTALL_CLEANUP=1 \
     PATH="/home/pi/.local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:${PATH}"
 
+# PI_CODING_AGENT_DIR is intentionally left unset: the pi-coding-agent
+# package's own default (no override) resolves it to ~/.pi/agent, and
+# leaving it at that default means it lives inside the /home/pi bind mount
+# below instead of a second, separate one — which matters because a few
+# tools the agent shells out to (the `skills` CLI in particular) hardcode
+# ~/.pi/agent/skills and never look at this env var, so pointing it
+# elsewhere silently splits agent state across two directories that persist
+# on different schedules.
 # pi's official installer installs it via `npm install -g` under the hood
 # (per its own SDK docs: "the curl installer uses npm globally"). Run it as
 # root so it lands in this image's npm global prefix (/usr/local, already on
@@ -142,23 +156,32 @@ WORKDIR /app
 
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
-COPY --from=skills-seed /opt/pi-defaults /opt/pi-defaults
+COPY --chown=pi:pi --from=skills-seed /opt/pi-home-defaults/.pi /home/pi/.pi
 COPY package.json next.config.ts ./
 COPY bin ./bin
 COPY public ./public
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
+# /opt/pi-home-defaults is a full snapshot of pi's home dir as build steps
+# left it — useradd's skeleton dotfiles (.bashrc etc.), Homebrew/uv state,
+# and any build-time bundled skills merged in by the COPY above — taken
+# *before* /home/pi becomes a bind mount at runtime (below). An empty bind
+# mount would otherwise shadow all of that; the entrypoint seeds a fresh
+# mount from this snapshot on first run instead of losing it. `cp -a` as
+# root preserves the pi:pi ownership the preceding chown just set, so the
+# snapshot doesn't need its own separate chown.
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-  && mkdir -p /data/agent /workspace \
-  && chown -R pi:pi /app /data /workspace /opt/pi-defaults
+  && mkdir -p /workspace \
+  && chown -R pi:pi /app /home/pi /workspace \
+  && cp -a /home/pi /opt/pi-home-defaults
 
-# Stay root here on purpose: /data/agent and /workspace are usually bind
-# mounts from the host (see docker-compose.yml's ./.workspace/* mounts) and
-# keep whatever UID owns them there, which won't generally match the `pi`
-# user's UID inside the container. The entrypoint chowns those two paths as
-# root, then drops to `pi` via `setpriv` before running anything else —
-# untrusted code (skill/plugin installs, the app itself) never runs as root.
-VOLUME ["/data/agent", "/workspace"]
+# Stay root here on purpose: /home/pi and /workspace are usually bind mounts
+# from the host (see docker-compose.yml's ./.workspace/* mounts) and keep
+# whatever UID owns them there, which won't generally match the `pi` user's
+# UID inside the container. The entrypoint chowns those two paths as root,
+# then drops to `pi` via `setpriv` before running anything else — untrusted
+# code (skill/plugin installs, the app itself) never runs as root.
+VOLUME ["/home/pi", "/workspace"]
 EXPOSE 30141
 
 # /manifest.webmanifest, not "/": proxy.ts's auth middleware only matches

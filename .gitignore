@@ -38,8 +38,8 @@ yarn-error.log*
 
 # docker compose persistent bind mounts (docs/docker.md) — keep the
 # directories tracked (so a fresh clone has them) but ignore their contents
-/.workspace/agent/*
-!/.workspace/agent/.gitkeep
+/.workspace/home/*
+!/.workspace/home/.gitkeep
 /.workspace/projects/*
 !/.workspace/projects/.gitkeep
 

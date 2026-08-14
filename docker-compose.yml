@@ -23,7 +23,10 @@ services:
       # Both persistent volumes live under ./.workspace so cloning this repo
       # and running `docker compose up` is enough to get a working,
       # self-contained checkout — nothing outside the repo tree to manage.
-      - ./.workspace/agent:/data/agent
+      # The whole pi home dir (not just the agent config) is bind-mounted so
+      # dotfiles, Homebrew/uv state, and installed skills all survive
+      # container recreation, not just a restart — see docs/docker.md.
+      - ./.workspace/home:/home/pi
       # Project(s) Pi Web should be able to browse and run the agent against.
       - ./.workspace/projects:/workspace
     restart: unless-stopped

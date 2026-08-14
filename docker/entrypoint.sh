@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Container entrypoint: fixes ownership of bind-mounted volumes (as root),
-# drops to the unprivileged app user, seeds the agent dir from the image's
+# drops to the unprivileged app user, seeds pi's home dir from the image's
 # bundled defaults on first run, optionally bootstraps extra skill packages,
 # then execs the real command (pi-web).
 set -euo pipefail
 
-AGENT_DIR="${PI_CODING_AGENT_DIR:-/data/agent}"
-WORKSPACE_DIR="${PI_WEB_WORKSPACE:-/workspace}"
 APP_USER="pi"
+HOME_DIR="/home/$APP_USER"
+# Defaults to ~/.pi/agent (nested inside the HOME_DIR mount below) unless
+# explicitly overridden — see the Dockerfile's ENV block for why leaving
+# this at its default matters.
+AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME_DIR/.pi/agent}"
+WORKSPACE_DIR="${PI_WEB_WORKSPACE:-/workspace}"
 
-mkdir -p "$AGENT_DIR" "$WORKSPACE_DIR"
+mkdir -p "$HOME_DIR" "$WORKSPACE_DIR"
 
-# Bind-mounted host directories (e.g. ./.workspace/agent, ./.workspace/projects)
+# Bind-mounted host directories (e.g. ./.workspace/home, ./.workspace/projects)
 # keep whatever ownership they have on the host, which rarely matches the
 # container's app user UID. Fix that up once as root, then re-exec this same
 # script as the unprivileged user for everything else — package installs
@@ -21,8 +25,8 @@ if [ "$(id -u)" = "0" ]; then
   # Non-recursive on purpose: this only needs to let the app user create
   # entries in these two directories, not rewrite ownership of whatever the
   # user already has checked out under ./.workspace/projects on the host.
-  chown "$APP_USER:$APP_USER" "$AGENT_DIR" "$WORKSPACE_DIR"
-  export HOME="/home/$APP_USER"
+  chown "$APP_USER:$APP_USER" "$HOME_DIR" "$WORKSPACE_DIR"
+  export HOME="$HOME_DIR"
   # setpriv, not su/runuser: su-family tools go through a login/PAM-ish path
   # that, depending on distro and flags, can silently reset PATH and other
   # env vars on the way through — which would strand PI_CODING_AGENT_DIR,
@@ -37,16 +41,19 @@ if [ "$(id -u)" = "0" ]; then
     /usr/local/bin/docker-entrypoint.sh "$@"
 fi
 
-SEED_DIR="/opt/pi-defaults/agent"
+SEED_DIR="/opt/pi-home-defaults"
 
-# Volumes mount empty on first run. Copy the image's bundled agent defaults
-# (settings + any skills baked in at build time via PI_WEB_BUNDLED_SKILLS)
-# into the persistent volume once, so later restarts keep whatever the user
-# changed at runtime instead of clobbering it on every start.
-if [ -d "$SEED_DIR" ] && [ -z "$(ls -A "$AGENT_DIR" 2>/dev/null)" ]; then
-  echo "[entrypoint] seeding $AGENT_DIR with bundled defaults"
-  cp -a "$SEED_DIR/." "$AGENT_DIR/"
+# Volumes mount empty on first run. Copy the image's fully-populated pi home
+# dir (dotfiles, Homebrew/uv state, agent settings, and any skills baked in
+# at build time via PI_WEB_BUNDLED_SKILLS) into the persistent volume once,
+# so later restarts keep whatever the user changed at runtime instead of
+# clobbering it on every start.
+if [ -d "$SEED_DIR" ] && [ -z "$(ls -A "$HOME_DIR" 2>/dev/null)" ]; then
+  echo "[entrypoint] seeding $HOME_DIR with bundled defaults"
+  cp -a "$SEED_DIR/." "$HOME_DIR/"
 fi
+
+mkdir -p "$AGENT_DIR"
 
 # Optional first-run bootstrap of additional skill packages from a running
 # container, e.g. PI_WEB_BOOTSTRAP_SKILLS="skill-a,skill-b". Requires
