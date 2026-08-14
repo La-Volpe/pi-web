@@ -40,6 +40,8 @@ yarn-error.log*
 # directories tracked (so a fresh clone has them) but ignore their contents
 /.workspace/home/*
 !/.workspace/home/.gitkeep
+/.workspace/linuxbrew/*
+!/.workspace/linuxbrew/.gitkeep
 /.workspace/projects/*
 !/.workspace/projects/.gitkeep
 

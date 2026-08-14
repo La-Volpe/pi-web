@@ -1,31 +1,35 @@
 #!/usr/bin/env bash
 # Container entrypoint: fixes ownership of bind-mounted volumes (as root),
-# drops to the unprivileged app user, seeds pi's home dir from the image's
-# bundled defaults on first run, optionally bootstraps extra skill packages,
-# then execs the real command (pi-web).
+# drops to the unprivileged app user, seeds pi's home dir and Homebrew's
+# Linux prefix from the image's bundled defaults on first run, optionally
+# bootstraps extra skill packages, then execs the real command (pi-web).
 set -euo pipefail
 
 APP_USER="pi"
 HOME_DIR="/home/$APP_USER"
+LINUXBREW_DIR="/home/linuxbrew/.linuxbrew"
 # Defaults to ~/.pi/agent (nested inside the HOME_DIR mount below) unless
 # explicitly overridden — see the Dockerfile's ENV block for why leaving
 # this at its default matters.
 AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME_DIR/.pi/agent}"
 WORKSPACE_DIR="${PI_WEB_WORKSPACE:-/workspace}"
 
-mkdir -p "$HOME_DIR" "$WORKSPACE_DIR"
+mkdir -p "$HOME_DIR" "$LINUXBREW_DIR" "$WORKSPACE_DIR"
 
 # Bind-mounted host directories (e.g. ./.workspace/home, ./.workspace/projects)
 # keep whatever ownership they have on the host, which rarely matches the
 # container's app user UID. Fix that up once as root, then re-exec this same
 # script as the unprivileged user for everything else — package installs
-# (skills bootstrap, and anything the running app shells out to) should
-# never run as root.
+# (skills bootstrap, `brew install`, and anything else the running app
+# shells out to) should never run as root; Homebrew in particular refuses
+# to run as root outright. The chown here is a plain filesystem operation
+# and never invokes `brew` itself, so that check never comes into play —
+# root only ever touches ownership bits, then gets out of the way below.
 if [ "$(id -u)" = "0" ]; then
   # Non-recursive on purpose: this only needs to let the app user create
-  # entries in these two directories, not rewrite ownership of whatever the
+  # entries in these directories, not rewrite ownership of whatever the
   # user already has checked out under ./.workspace/projects on the host.
-  chown "$APP_USER:$APP_USER" "$HOME_DIR" "$WORKSPACE_DIR"
+  chown "$APP_USER:$APP_USER" "$HOME_DIR" "$LINUXBREW_DIR" "$WORKSPACE_DIR"
   export HOME="$HOME_DIR"
   # setpriv, not su/runuser: su-family tools go through a login/PAM-ish path
   # that, depending on distro and flags, can silently reset PATH and other
@@ -42,15 +46,23 @@ if [ "$(id -u)" = "0" ]; then
 fi
 
 SEED_DIR="/opt/pi-home-defaults"
+LINUXBREW_SEED_DIR="/opt/pi-linuxbrew-defaults"
 
 # Volumes mount empty on first run. Copy the image's fully-populated pi home
 # dir (dotfiles, Homebrew/uv state, agent settings, and any skills baked in
-# at build time via PI_WEB_BUNDLED_SKILLS) into the persistent volume once,
-# so later restarts keep whatever the user changed at runtime instead of
-# clobbering it on every start.
+# at build time via PI_WEB_BUNDLED_SKILLS) and Homebrew's own Linux prefix
+# into their persistent volumes once, so later restarts — and packages
+# installed at runtime via `brew install` — keep whatever the user changed
+# instead of it being lost on every container recreation. These `cp -a`
+# calls run as the unprivileged `pi` user (we're past the setpriv drop
+# above), same as any real `brew install` would.
 if [ -d "$SEED_DIR" ] && [ -z "$(ls -A "$HOME_DIR" 2>/dev/null)" ]; then
   echo "[entrypoint] seeding $HOME_DIR with bundled defaults"
   cp -a "$SEED_DIR/." "$HOME_DIR/"
+fi
+if [ -d "$LINUXBREW_SEED_DIR" ] && [ -z "$(ls -A "$LINUXBREW_DIR" 2>/dev/null)" ]; then
+  echo "[entrypoint] seeding $LINUXBREW_DIR with bundled defaults"
+  cp -a "$LINUXBREW_SEED_DIR/." "$LINUXBREW_DIR/"
 fi
 
 mkdir -p "$AGENT_DIR"

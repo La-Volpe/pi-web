@@ -20,13 +20,19 @@ services:
       # PI_WEB_PASSWORD: "change-me-to-a-long-random-password"
       # PI_WEB_BOOTSTRAP_SKILLS: "skill-a,skill-b"
     volumes:
-      # Both persistent volumes live under ./.workspace so cloning this repo
+      # All persistent volumes live under ./.workspace so cloning this repo
       # and running `docker compose up` is enough to get a working,
       # self-contained checkout — nothing outside the repo tree to manage.
       # The whole pi home dir (not just the agent config) is bind-mounted so
       # dotfiles, Homebrew/uv state, and installed skills all survive
       # container recreation, not just a restart — see docs/docker.md.
       - ./.workspace/home:/home/pi
+      # Homebrew's Linux prefix is a separate mount, not nested under
+      # /home/pi, because it's not: Homebrew only ships precompiled
+      # binaries ("bottles") for this exact path. Mounting it too means
+      # packages installed at runtime via `brew install` survive container
+      # recreation as well, not just Homebrew's own cache.
+      - ./.workspace/linuxbrew:/home/linuxbrew/.linuxbrew
       # Project(s) Pi Web should be able to browse and run the agent against.
       - ./.workspace/projects:/workspace
     restart: unless-stopped

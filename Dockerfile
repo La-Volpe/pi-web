@@ -162,26 +162,35 @@ COPY bin ./bin
 COPY public ./public
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# /opt/pi-home-defaults is a full snapshot of pi's home dir as build steps
-# left it — useradd's skeleton dotfiles (.bashrc etc.), Homebrew/uv state,
-# and any build-time bundled skills merged in by the COPY above — taken
-# *before* /home/pi becomes a bind mount at runtime (below). An empty bind
-# mount would otherwise shadow all of that; the entrypoint seeds a fresh
-# mount from this snapshot on first run instead of losing it. `cp -a` as
-# root preserves the pi:pi ownership the preceding chown just set, so the
-# snapshot doesn't need its own separate chown.
+# /opt/pi-home-defaults and /opt/pi-linuxbrew-defaults are full snapshots of
+# pi's home dir and Homebrew's Linux prefix as build steps left them —
+# useradd's skeleton dotfiles (.bashrc etc.), Homebrew/uv state, any
+# build-time bundled skills merged in by the COPY above, and every formula
+# `brew` itself pulled in while installing — taken *before* both become bind
+# mounts at runtime (below). Empty bind mounts would otherwise shadow all of
+# that; the entrypoint seeds fresh mounts from these snapshots on first run
+# instead of losing it. `cp -a` as root preserves the pi:pi ownership the
+# preceding chown just set, so neither snapshot needs its own separate
+# chown — and note this is `cp`, not `brew`: root only ever copies files
+# here, it never invokes the `brew` binary itself, so Homebrew's "refuses to
+# run as root" check (which only fires when `brew` actually runs) never
+# comes into play at build time or in the entrypoint below.
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
   && mkdir -p /workspace \
-  && chown -R pi:pi /app /home/pi /workspace \
-  && cp -a /home/pi /opt/pi-home-defaults
+  && chown -R pi:pi /app /home/pi /home/linuxbrew/.linuxbrew /workspace \
+  && cp -a /home/pi /opt/pi-home-defaults \
+  && cp -a /home/linuxbrew/.linuxbrew /opt/pi-linuxbrew-defaults
 
-# Stay root here on purpose: /home/pi and /workspace are usually bind mounts
-# from the host (see docker-compose.yml's ./.workspace/* mounts) and keep
-# whatever UID owns them there, which won't generally match the `pi` user's
-# UID inside the container. The entrypoint chowns those two paths as root,
-# then drops to `pi` via `setpriv` before running anything else — untrusted
-# code (skill/plugin installs, the app itself) never runs as root.
-VOLUME ["/home/pi", "/workspace"]
+# Stay root here on purpose: /home/pi, /home/linuxbrew/.linuxbrew, and
+# /workspace are usually bind mounts from the host (see docker-compose.yml's
+# ./.workspace/* mounts) and keep whatever UID owns them there, which won't
+# generally match the `pi` user's UID inside the container. The entrypoint
+# chowns those paths as root — a plain filesystem chown, never a `brew`
+# invocation, so Homebrew's root check is never triggered — then drops to
+# `pi` via `setpriv` before running anything else, including any actual
+# `brew`/`uv`/app command. Untrusted code (skill/plugin installs, the app
+# itself) never runs as root.
+VOLUME ["/home/pi", "/home/linuxbrew/.linuxbrew", "/workspace"]
 EXPOSE 30141
 
 # /manifest.webmanifest, not "/": proxy.ts's auth middleware only matches

@@ -20,7 +20,7 @@ picks up whatever that installer currently resolves to.
 
 ## Quick Start
 
-Clone this repo and run Compose — both persistent directories live inside
+Clone this repo and run Compose — all persistent directories live inside
 the checkout, so there's nothing else to set up:
 
 ```bash
@@ -38,6 +38,7 @@ Equivalent plain `docker run`, if you'd rather not use Compose:
 docker build -t pi-web .
 docker run --rm --init -p 30141:30141 \
   -v "$PWD/.workspace/home:/home/pi" \
+  -v "$PWD/.workspace/linuxbrew:/home/linuxbrew/.linuxbrew" \
   -v "$PWD/.workspace/projects:/workspace" \
   pi-web
 ```
@@ -54,29 +55,27 @@ correctly.
 
 ## Volumes
 
-Both persistent paths are bind mounts under a single `.workspace/` directory
+All persistent paths are bind mounts under a single `.workspace/` directory
 at the repo root, so `git clone` + `docker compose up` is enough — nothing
 to create outside the checkout, and nothing Docker-managed to hunt down
 later:
 
 | Host path | Container path | Purpose |
 | --- | --- | --- |
-| `./.workspace/home` | `/home/pi` | Pi's **entire home directory** — dotfiles (`.bashrc`, `.profile`), Homebrew/uv state, npm cache, and `~/.pi/agent` (sessions, auth/model config, and installed plugins/skills, via `PI_CODING_AGENT_DIR`'s default). Bind-mounting the whole home dir, not just the agent subdir, means anything the agent installs or configures at runtime — including skills, which are written by a helper CLI that always targets `~/.pi/agent/skills` regardless of `PI_CODING_AGENT_DIR` — survives container recreation, not just a restart. |
+| `./.workspace/home` | `/home/pi` | Pi's **entire home directory** — dotfiles (`.bashrc`, `.profile`), uv state, npm cache, and `~/.pi/agent` (sessions, auth/model config, and installed plugins/skills, via `PI_CODING_AGENT_DIR`'s default). Bind-mounting the whole home dir, not just the agent subdir, means anything the agent installs or configures at runtime — including skills, which are written by a helper CLI that always targets `~/.pi/agent/skills` regardless of `PI_CODING_AGENT_DIR` — survives container recreation, not just a restart. |
+| `./.workspace/linuxbrew` | `/home/linuxbrew/.linuxbrew` | Homebrew's actual Linux prefix — every formula `brew install`ed, at build time or at runtime. Kept as a separate mount rather than folded into `/home/pi` because it's not under `/home/pi`: Homebrew only ships precompiled binaries ("bottles") for this exact path, so moving it would mean every formula rebuilding from source. |
 | `./.workspace/projects` | `/workspace` | Project files Pi Web should be able to browse and run the agent against. Put (or symlink) the repositories you want to work on inside here. |
 
-`.workspace/home` and `.workspace/projects` are tracked as empty
-directories (via `.gitkeep`) so they exist right after cloning; their
-contents are gitignored. The container starts as root just long enough to
-`chown` these two mounts to its app user — host bind mounts otherwise keep
-whatever UID created them, which won't generally match the container's user
-— then drops to the unprivileged `pi` user via `setpriv` before running
-anything else, including the app itself. See `docker/entrypoint.sh`.
-
-Homebrew's actual Linux prefix (`/home/linuxbrew/.linuxbrew`, where
-`brew install`ed packages themselves live) is *not* under `/home/pi` and so
-is **not** persisted by this mount — packages installed via `brew install`
-at runtime are lost on container recreation, same as before. Only Homebrew's
-own state under `~/.cache/Homebrew` persists.
+`.workspace/home`, `.workspace/linuxbrew`, and `.workspace/projects` are
+tracked as empty directories (via `.gitkeep`) so they exist right after
+cloning; their contents are gitignored. The container starts as root just
+long enough to `chown` these mounts to its app user — host bind mounts
+otherwise keep whatever UID created them, which won't generally match the
+container's user — then drops to the unprivileged `pi` user via `setpriv`
+before running anything else, including the app itself and any actual
+`brew`/`uv` invocation. Root only ever touches ownership bits here; it never
+runs `brew` itself, so Homebrew's "refuses to run as root" check is never
+triggered by this. See `docker/entrypoint.sh`.
 
 Pi Web's file browser only exposes session cwds, their resolved project
 roots, and `~/pi-cwd-*` — put the projects you want to work on inside
@@ -164,6 +163,8 @@ Homebrew's Linux prefix (`/home/linuxbrew/.linuxbrew`) and its
 `build-essential`/`procps`/`file` prerequisites add real weight to the
 image — expect a noticeably larger build than a plain Next.js image in
 exchange for `brew install`ing arbitrary packages inside the container.
+That same weight applies to `.workspace/linuxbrew` once seeded on first
+run — it's a real copy of Homebrew's base install, not a thin reference.
 
 ## Keeping Packages and Tools Updated
 
@@ -191,10 +192,10 @@ docker build --pull --no-cache -t pi-web .
 ## Notes
 
 - The app runs as a non-root `pi` user. The container itself starts as root
-  only to `chown ./.workspace/home` and `./.workspace/projects` (as seen
-  inside the container) to that user, then immediately drops privileges —
-  see [Volumes](#volumes). If you point `PI_WEB_WORKSPACE` at a different
-  bind mount, the same auto-chown applies to wherever it resolves to.
+  only to `chown` the bind-mounted volumes (as seen inside the container) to
+  that user, then immediately drops privileges — see [Volumes](#volumes). If
+  you point `PI_WEB_WORKSPACE` at a different bind mount, the same
+  auto-chown applies to wherever it resolves to.
 - The container's `HEALTHCHECK` polls `/manifest.webmanifest`, not `/` —
   see the comment above `HEALTHCHECK` in the Dockerfile for why (`/` is
   Basic-Auth-protected once `PI_WEB_PASSWORD` is set, which would otherwise
